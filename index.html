@@ -1,0 +1,428 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>서울시 연령대별 운전 위험 지수 대시보드</title>
+    <!-- Chart.js v4.4.0 로드 -->
+    <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.0/dist/chart.umd.min.js"></script>
+    <style>
+        /* 대시보드 레이아웃 및 깔끔한 다크 테마 설정 */
+        body { 
+            font-family: 'Malgun Gothic', 'Arial', sans-serif; 
+            display: flex; 
+            height: 100vh; /* min-height 대신 height 100vh를 사용하여 컨테이너 높이를 고정 */
+            background-color: #1a1a1a; /* 어두운 배경 */
+            color: #ffffff; 
+            margin: 0; 
+            padding: 0;
+            overflow: hidden; /* 스크롤 방지 */
+        }
+
+        /* 왼쪽 정보 패널 스타일 */
+        #info-panel {
+            width: 350px; /* 고정 너비 */
+            padding: 40px 30px;
+            background-color: #000000; /* 패널은 순수한 블랙 */
+            display: flex;
+            flex-direction: column;
+            justify-content: center; /* 세로 중앙 정렬 */
+            box-shadow: 4px 0 10px rgba(0, 0, 0, 0.5);
+            z-index: 10;
+        }
+        
+        /* 제목 스타일 (깔끔함 강조) */
+        h1 { 
+            color: #ffffff; /* 흰색 유지 */
+            margin-bottom: 20px; 
+            font-weight: 700; 
+            font-size: 1.8em; 
+            letter-spacing: 1px;
+            border-left: 4px solid #ffffff; /* 깔끔한 왼쪽 라인 색상도 흰색 유지 */
+            padding-left: 10px;
+            line-height: 1.4; /* 줄 간격 설정 */
+        }
+
+        /* 정보 텍스트 스타일 */
+        #data-note {
+            margin-top: 20px;
+            font-size: 0.9em;
+            color: #ccc; 
+            text-align: left;
+        }
+        
+        /* 정의 박스 스타일 */
+        #risk-definition {
+            font-size: 0.85em;
+            color: #00a651; /* 초록색 -> 위험 지수와 반대되는 색으로 유지 */
+            margin: 15px 0;
+            padding: 15px;
+            border: 1px solid #00a65150;
+            border-radius: 6px;
+            background-color: #00a65110;
+            line-height: 1.6;
+        }
+        #data-note p {
+            margin: 5px 0;
+            color: #aaa;
+        }
+
+        /* 비교 선택 영역 스타일 */
+        #comparison-select {
+            margin-top: 40px;
+            padding-top: 20px;
+            border-top: 1px solid #333;
+        }
+        #comparison-select h2 {
+            color: #ffffff; /* 흰색으로 수정 */
+            font-size: 1.2em;
+            margin-bottom: 15px;
+        }
+        .age-checkbox-group {
+            display: flex;
+            flex-direction: column;
+            gap: 8px;
+        }
+        .age-checkbox-group label {
+            cursor: pointer;
+            display: flex;
+            align-items: center;
+            color: #e0e0e0;
+            transition: color 0.2s;
+        }
+        .age-checkbox-group label:hover {
+            color: #ffffff;
+        }
+
+        /* 오른쪽 차트 영역 스타일 */
+        #chart-container {
+            flex-grow: 1; 
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            padding: 20px;
+        }
+        #riskRadarChart {
+            max-width: 100%; 
+            max-height: 100%; 
+            width: 100%;
+        }
+    </style>
+</head>
+<body>
+    <div id="info-panel">
+        <h1>연령대별<br>운전 위험 지수 분석: 서울시</h1>
+        
+        <div id="data-note">
+            <div id="risk-definition">
+                **운전 위험 지수 정의:** 면허 소지자 1만 명당 발생하는 사고 건수를 의미하며, 연령별 운전 인구 규모 차이를 보정한 **본질적인 사고 위험성**을 나타냅니다.
+            </div>
+            <p>* **데이터 구성:** 운전면허 소지자 수 (2024년 기준) 및 가해 운전자 연령별 교통사고 현황을 기반으로 계산됨.</p>
+            <!-- 지수 계산 수식 제거됨 -->
+        </div>
+
+        <div id="comparison-select">
+            <h2>비교 대상 연령대 선택</h2>
+            <div class="age-checkbox-group" id="age-checkboxes">
+                <!-- 체크박스들이 여기에 동적으로 삽입됩니다. -->
+            </div>
+        </div>
+    </div>
+
+    <div id="chart-container">
+        <canvas id="riskRadarChart"></canvas>
+    </div>
+    
+    <script>
+        // --- 데이터 (연령 순서대로 재배치) ---
+        const riskDataSequential = {
+            '20세 이하': 27.0,
+            '21~30세': 36.9,
+            '31~40세': 35.3,
+            '41~50세': 34.6,
+            '51~60세': 39.5,
+            '61~64세': 42.5,
+            '65세 이상': 55.5
+        };
+
+        const labels = Object.keys(riskDataSequential);
+        const dataValues = Object.values(riskDataSequential);
+        
+        // --- 연령대별 고정 색상 맵 (비교 모드) ---
+        const AGE_COLOR_MAP = {
+            '20세 이하': { line: '#00FFFF', fill: 'rgba(0, 255, 255, 0.45)' }, // Cyan
+            '21~30세': { line: '#7CFC00', fill: 'rgba(124, 252, 0, 0.45)' }, // Light Green
+            '31~40세': { line: '#FFD700', fill: 'rgba(255, 215, 0, 0.45)' }, // Gold (Yellow)
+            '41~50세': { line: '#FFA500', fill: 'rgba(255, 165, 0, 0.45)' }, // Orange
+            '51~60세': { line: '#FF00FF', fill: 'rgba(255, 0, 255, 0.45)' }, // Magenta
+            '61~64세': { line: '#FF0000', fill: 'rgba(255, 0, 0, 0.45)' },   // Red
+            '65세 이상': { line: '#8B0000', fill: 'rgba(139, 0, 0, 0.45)' },  // Dark Red
+        };
+
+
+        // --- 포인트 크기 계산 (위험 지수에 비례) ---
+        const minValue = Math.min(...dataValues); 
+        const maxValue = Math.max(...dataValues); 
+        const dataRange = maxValue - minValue; 
+        
+        const minRadius = 3;  
+        const maxRadius = 15; 
+        const radiusRange = maxRadius - minRadius; 
+
+        const pointRadii = dataValues.map(value => {
+            if (dataRange === 0) return minRadius;
+            return minRadius + (value - minValue) / dataRange * radiusRange;
+        });
+
+        // --- 색상 설정 ---
+        const normalize = (value) => (value - minValue) / dataRange;
+        const interpolateColor = (value) => {
+            const norm = normalize(value);
+            const hue = (1 - norm) * 120; 
+            return `hsl(${hue}, 80%, 55%)`; 
+        };
+        
+        const R_HIGH = '#ff4500'; // 가장 위험한 그룹 (빨간색)
+        const G_LOW = '#00a651'; // 가장 안전한 그룹 (초록색)
+        
+        const lineColor = G_LOW; 
+        const hoverLineColor = '#00e676'; 
+        
+        const axisColor = 'rgba(255, 255, 255, 0.2)'; 
+        const fontColor = '#e0e0e0'; 
+        
+        const pointColors = dataValues.map(value => {
+            if (value === maxValue) return R_HIGH; 
+            if (value === minValue) return G_LOW;  
+            return interpolateColor(value);
+        });
+        
+        const ctx = document.getElementById('riskRadarChart').getContext('2d');
+        let riskChart;
+
+        // --- 방사형 그라디언트 배경 설정 ---
+        const getGradient = (chart, alpha1, alpha2) => {
+            if (!chart || !chart.chartArea) return null; 
+            const { ctx, chartArea } = chart;
+            
+            const centerX = (chartArea.left + chartArea.right) / 2;
+            const centerY = (chartArea.top + chartArea.bottom) / 2;
+            const radius = Math.min(chartArea.width, chartArea.height) / 2;
+
+            const gradient = ctx.createRadialGradient(centerX, centerY, 0, centerX, centerY, radius);
+            gradient.addColorStop(0, `rgba(0, 166, 81, ${alpha1})`); 
+            gradient.addColorStop(0.7, `rgba(76, 175, 80, ${alpha2})`); 
+            gradient.addColorStop(1, 'rgba(0, 0, 0, 0.1)'); 
+            return gradient;
+        };
+
+        // --- 호버 배경색 설정 함수 ---
+        const getHoverBackgroundColor = (chart) => {
+            if (!chart || !chart.chartArea) return null; 
+            const { ctx, chartArea } = chart;
+            
+            const centerX = (chartArea.left + chartArea.right) / 2;
+            const centerY = (chartArea.top + chartArea.bottom) / 2;
+            const radius = Math.min(chartArea.width, chartArea.height) / 2;
+
+            const gradient = ctx.createRadialGradient(centerX, centerY, 0, centerX, centerY, radius);
+            gradient.addColorStop(0, 'rgba(0, 166, 81, 0.4)'); 
+            gradient.addColorStop(0.7, 'rgba(76, 175, 80, 0.2)'); 
+            gradient.addColorStop(1, 'rgba(0, 0, 0, 0.1)'); 
+            return gradient;
+        };
+
+
+        // --- 데이터셋 구성 함수: 기본 모드 ---
+        const buildDefaultDataset = () => {
+            return [{
+                label: '전체 연령대 위험 지수',
+                data: dataValues,
+                borderColor: lineColor, 
+                pointBackgroundColor: pointColors, 
+                pointBorderColor: fontColor, 
+                pointRadius: pointRadii, 
+                borderWidth: 2,
+                hoverBorderColor: hoverLineColor, 
+                hoverBorderWidth: 4,
+                backgroundColor: 'rgba(0,0,0,0)', // 기본: 투명
+                hoverBackgroundColor: null, // beforeDraw에서 설정
+                fill: true,
+                order: 1,
+                showLine: true,
+                spanGaps: false,
+            }];
+        };
+
+        // --- 차트 데이터셋 구성 함수: 비교 모드 ---
+        const buildComparisonDatasets = (selectedAges) => {
+            let datasets = [];
+            const singleAxisLabels = ['위험 지수 (건)', 'a', 'b', 'c', 'd', 'e', 'f']; 
+            
+            selectedAges.forEach((age, index) => {
+                const dataIndex = labels.indexOf(age);
+                if (dataIndex !== -1) {
+                    const riskValue = dataValues[dataIndex];
+                    const comparisonData = new Array(singleAxisLabels.length).fill(null);
+                    comparisonData[0] = riskValue; // 첫 번째 축에만 값 할당
+
+                    // 고정 색상 맵에서 색상 가져오기
+                    const colorSet = AGE_COLOR_MAP[age];
+                    const ageColor = colorSet.line;
+                    const ageFillColor = colorSet.fill;
+                    
+                    const radius = pointRadii[dataIndex]; 
+
+                    datasets.push({
+                        label: `${age}`,
+                        data: comparisonData,
+                        borderColor: ageColor, 
+                        pointBackgroundColor: ageColor,
+                        pointBorderColor: '#000000', // 고정된 검은색 테두리
+                        pointRadius: radius,
+                        pointBorderWidth: 2, 
+                        borderWidth: 4, // 라인 굵기 증가
+                        backgroundColor: ageFillColor, // 채우기 영역
+                        hoverBackgroundColor: ageFillColor, // 호버 시에도 같은 색상 유지 (선명)
+                        fill: true,
+                        order: index, 
+                        showLine: true,
+                        spanGaps: false, 
+                    });
+                }
+            });
+            return datasets;
+        };
+
+        // --- 차트 업데이트 함수 ---
+        const updateChart = () => {
+            const checkboxes = document.querySelectorAll('#age-checkboxes input[type="checkbox"]:checked');
+            const selectedAges = Array.from(checkboxes).map(cb => cb.value);
+
+            if (selectedAges.length > 0) {
+                // 비교 모드: 단일 축 사용
+                riskChart.data.labels = ['위험 지수 (건)', 'a', 'b', 'c', 'd', 'e', 'f']; 
+                riskChart.data.datasets = buildComparisonDatasets(selectedAges);
+                
+                riskChart.options.plugins.legend.display = true;
+                riskChart.options.scales.r.pointLabels.callback = (label, index) => index === 0 ? label : '';
+                
+                // 배경 그래프 선은 은은하게 유지
+                riskChart.options.scales.r.angleLines.color = axisColor;
+                riskChart.options.scales.r.grid.color = axisColor;
+                riskChart.options.scales.r.angleLines.lineWidth = 1; 
+
+            } else {
+                // 기본 모드: 모든 축 사용
+                riskChart.data.labels = labels;
+                riskChart.data.datasets = buildDefaultDataset();
+                
+                riskChart.options.plugins.legend.display = false;
+                riskChart.options.scales.r.pointLabels.callback = (label) => label;
+                
+                // 배경 그래프 선은 은은하게 유지
+                riskChart.options.scales.r.angleLines.color = axisColor;
+                riskChart.options.scales.r.grid.color = axisColor;
+                riskChart.options.scales.r.angleLines.lineWidth = 1;
+            }
+            
+            riskChart.update();
+        };
+
+        // --- 초기화 설정 ---
+        const initialConfig = {
+            type: 'radar',
+            data: {
+                labels: labels, // 초기에는 모든 연령대 라벨 사용
+                datasets: buildDefaultDataset() // 초기에는 기본 데이터셋만
+            },
+            options: {
+                responsive: true,
+                maintainAspectRatio: true,
+                elements: {
+                    line: { tension: 0.1 } 
+                },
+                plugins: {
+                    title: {
+                        display: false, // 그래프 제목 제거
+                        text: '연령대별 운전 위험도 변화 추이',
+                        font: { size: 20, weight: 'bold', color: fontColor }
+                    },
+                    legend: { 
+                        display: false, // 초기에는 범례 숨김
+                        labels: { 
+                            color: fontColor,
+                            boxWidth: 10,
+                        } 
+                    }, 
+                    tooltip: {
+                        backgroundColor: 'rgba(0, 0, 0, 0.8)',
+                        titleColor: R_HIGH, 
+                        bodyColor: fontColor,
+                        callbacks: {
+                            label: function(context) {
+                                const value = context.parsed.r.toFixed(1);
+                                return `${context.dataset.label}: ${value}건`;
+                            },
+                            title: function(context) {
+                                if (context[0].dataset.label.includes('전체')) {
+                                    return context[0].label;
+                                }
+                                return '위험 지수 (건)';
+                            }
+                        }
+                    }
+                },
+                scales: {
+                    r: {
+                        angleLines: { color: axisColor, lineWidth: 1 }, // 은은한 선
+                        grid: { color: axisColor, lineWidth: 1 }, // 은은한 선
+                        suggestedMin: 0,
+                        suggestedMax: 60,
+                        ticks: {
+                            callback: function(value) { return value + '건'; },
+                            backdropColor: '#000000', 
+                            color: 'rgba(224, 224, 224, 0.8)', 
+                            font: { size: 12 }
+                        },
+                        pointLabels: {
+                            callback: (label) => label, 
+                            color: fontColor, 
+                            font: { size: 15, weight: 'bold' }
+                        }
+                    }
+                },
+            },
+            plugins: [{
+                beforeDraw: (chart) => {
+                    const currentDataset = chart.data.datasets[0];
+                    if (currentDataset && currentDataset.label.includes("전체")) {
+                        currentDataset.hoverBackgroundColor = getHoverBackgroundColor(chart);
+                    }
+                    chart.options.scales.r.pointLabels.color = fontColor;
+                }
+            }]
+        };
+
+        // 차트 생성
+        riskChart = new Chart(ctx, initialConfig);
+        
+        // 체크박스 생성
+        const checkboxContainer = document.getElementById('age-checkboxes');
+        labels.forEach((age) => {
+            const checkboxId = `cb-${age.replace(/[^a-zA-Z0-9]/g, '')}`;
+            const html = `
+                <label for="${checkboxId}">
+                    <input type="checkbox" id="${checkboxId}" value="${age}">
+                    ${age}
+                </label>
+            `;
+            checkboxContainer.insertAdjacentHTML('beforeend', html);
+        });
+
+        // 이벤트 리스너 추가
+        checkboxContainer.addEventListener('change', updateChart);
+        
+    </script>
+</body>
+</html>
